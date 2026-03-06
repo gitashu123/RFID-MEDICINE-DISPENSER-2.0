@@ -12,6 +12,10 @@
  *  - 2x LEDs (Red, Green)
  */
 
+// Blynk template info (MUST be before #include <BlynkSimpleEsp32.h>)
+#define BLYNK_TEMPLATE_ID   "YOUR_TEMPLATE_ID"
+#define BLYNK_TEMPLATE_NAME "YOUR_TEMPLATE_NAME"
+
 #include <Arduino.h>
 #include <Wire.h>
 #include <SPI.h>
@@ -19,6 +23,12 @@
 #include <RTClib.h>
 #include <ESP32Servo.h>
 #include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+
+// Blynk credentials
+char auth[] = "YOUR_BLYNK_TOKEN";
+char ssid[] = "Radhekrishna";
+char pass[] = "12345678";
 
 // --- PIN DEFINITIONS (CORRECTED & CONFLICT-FREE) ---
 
@@ -49,13 +59,9 @@ Servo servoPush;
 
 // --- SYSTEM VARIABLES ---
 
-// Wi-Fi Credentials (Change these)
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
-
 // Schedule Variables (In a real app, these come from Firebase/API)
 int alarmHour = 00;
-int alarmMinute = 44;
+int alarmMinute =03;
 int medicineType = 1; // 1=A, 2=B, 3=C
 int numTablets = 2;   // Dosage
 
@@ -71,7 +77,6 @@ bool buzzerState = false;
 const int buzzInterval = 300; // ms between beeps
 
 // Function Prototypes
-void connectWiFi();
 void handleDispensing();
 bool checkCard();
 
@@ -87,16 +92,6 @@ void setup() {
   digitalWrite(RED_LED, LOW);
   digitalWrite(GREEN_LED, LOW);
   digitalWrite(BUZZER, LOW);
-
-  // Initialize Servos
-  servoTop.attach(SERVO1_PIN);
-  servoBottom.attach(SERVO2_PIN);
-  servoPush.attach(SERVO3_PIN);
-  
-  // Reset Servos to home positions
-  servoTop.write(0);
-  servoBottom.write(0);
-  servoPush.write(0);
 
   // Initialize I2C & SPI
   Wire.begin();
@@ -124,14 +119,62 @@ void setup() {
   // NOTE: Uncomment this LINE ONCE to set the time, then re-upload with it commented out!
   // rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
 
-  // Connect to Wi-Fi
-  connectWiFi();
+  // Print current RTC time at startup
+  DateTime now = rtc.now();
+  Serial.printf("Current RTC Time: %02d/%02d/%04d %02d:%02d:%02d\n",
+                now.day(), now.month(), now.year(),
+                now.hour(), now.minute(), now.second());
 
+
+  // Connect to Wi-Fi (non-blocking so system works even without WiFi)
+  WiFi.begin(ssid, pass);
+  Serial.print("Connecting to WiFi");
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+    delay(500);
+    Serial.print(".");
+    attempts++;
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\nWiFi Connected!");
+    Blynk.config(auth);       // Configure Blynk (non-blocking)
+    Blynk.connect(5000);      // Try to connect, 5 second timeout
+  } else {
+    Serial.println("\nWiFi Failed - Running in Offline Mode");
+  }
+
+  // Initialize Servos AFTER WiFi to avoid ESP32 LEDC channel conflicts
+  servoTop.attach(SERVO1_PIN);
+  servoBottom.attach(SERVO2_PIN);
+  servoPush.attach(SERVO3_PIN);
+
+  // Reset Servos to home positions
+  servoTop.write(0);
+  servoBottom.write(0);
+  servoPush.write(0);
+  delay(500);
+
+  // Quick servo test at startup (small sweep to verify wiring)
+  Serial.println("Testing servos...");
+  servoTop.write(30);    delay(400);
+  servoTop.write(0);     delay(400);
+  servoBottom.write(30); delay(400);
+  servoBottom.write(0);  delay(400);
+  servoPush.write(30);   delay(400);
+  servoPush.write(0);    delay(400);
+  Serial.println("Servo test done.");
+
+  Serial.printf("Alarm set for %02d:%02d\n", alarmHour, alarmMinute);
   Serial.println("System Ready - Waiting for Scheduled Time...");
 }
 
 // --- MAIN LOOP ---
 void loop() {
+
+  if (Blynk.connected()) {
+    Blynk.run();
+  }
+
   DateTime now = rtc.now();
 
   // Every 5 seconds, print the time (optional, for debugging)
@@ -218,21 +261,7 @@ bool checkCard() {
   return true;
 }
 
-void connectWiFi() {
-  Serial.print("Connecting to WiFi");
-  WiFi.begin(ssid, password);
-  int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
-    delay(500);
-    Serial.print(".");
-    attempts++;
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWiFi Connected!");
-  } else {
-    Serial.println("\nWiFi Failed (Running Offline Mode)");
-  }
-}
+// connectWiFi() removed — Blynk.begin() handles Wi-Fi connection
 
 void handleDispensing() {
   Serial.println("Starting Dispensing Mechanism...");
@@ -277,9 +306,9 @@ void handleDispensing() {
 
   // STEP 4: Push pills out (Push Servo)
   delay(1000);
-  servoPush.write(90); // Move arm out
+  servoPush.write(90);  // Move arm out (reversed direction)
   delay(1000);
-  servoPush.write(0);  // Return arm
+  servoPush.write(0); // Return arm
   
   // Return top and bottom servos to 0
   servoTop.write(0);
